@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { NavLink, Link, useNavigate } from "react-router-dom";
-import { useAuth } from "../AuthContext";
+import { useAuth } from '../context/useAuth';
 import styles from "./Header.module.css";
-import { API_URL } from "../config/api";
+import { getImageUrl } from "../utils/getImageUrl";
 
 export const Header: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState("");
@@ -68,15 +68,7 @@ export const Header: React.FC = () => {
   const displayName = user?.name || user?.email || "Профиль";
   const avatarLetter = displayName.charAt(0).toUpperCase();
 
-  const getAvatarSrc = (url?: string) => {
-    if (!url) return null;
-    if (url.startsWith("http") || url.startsWith("data:")) {
-      return url;
-    }
-    return `${API_URL}${url}`;
-  };
-
-  const avatarSrc = getAvatarSrc(user?.avatarUrl);
+  const avatarSrc = getImageUrl(user?.avatarUrl);
 
   return (
     <header className={styles.header}>

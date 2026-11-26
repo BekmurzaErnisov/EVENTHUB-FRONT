@@ -3,6 +3,8 @@ import { useNavigate, useParams } from "react-router-dom";
 import { eventService } from "../services/event.service";
 import styles from "./CreateEventPage.module.css";
 import { API_URL } from "../config/api";
+import { getImageUrl } from "../utils/getImageUrl";
+import type { Category } from "../types/event";
 
 function toDatetimeLocalValue(value: string) {
   const date = new Date(value);
@@ -15,11 +17,6 @@ function toStoredImageUrl(url: string) {
   if (!url || url.startsWith("blob:")) return undefined;
   if (url.startsWith(API_URL)) return url.slice(API_URL.length) || undefined;
   return url;
-}
-
-interface Category {
-  id: number;
-  name: string;
 }
 
 function EditEventPage() {
@@ -57,13 +54,8 @@ function EditEventPage() {
         setCapacity(event.capacity !== undefined && event.capacity !== null ? event.capacity.toString() : "");
         setCategory(event.category?.id ?? "");
         
-        if (event.imageUrl || event.image) {
-          const imgUrl = event.imageUrl || event.image;
-          // Корректно формируем путь, если картинка относительная
-          const fullImgUrl = imgUrl.startsWith("http") ? imgUrl : `${API_URL}${imgUrl}`;
-          setImagePreview(fullImgUrl);
-        }
-      } catch (err) {
+        setImagePreview(getImageUrl(event.imageUrl) || "");
+      } catch {
         setError("Не удалось загрузить данные мероприятия");
       } finally {
         setIsLoading(false);
@@ -74,9 +66,9 @@ function EditEventPage() {
   }, [id]);
 
   useEffect(() => {
-    fetch(`${API_URL}/categories`)
-      .then((response) => response.json())
-      .then((data: Category[]) => setCategories(data))
+    eventService
+      .getCategories()
+      .then(setCategories)
       .catch(() => setError("Не удалось загрузить категории"));
   }, []);
 
@@ -128,8 +120,8 @@ function EditEventPage() {
       });
 
       navigate(`/events/${id}`);
-    } catch (err: any) {
-      setError(err.message || "Ошибка при сохранении изменений");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Ошибка при сохранении изменений");
     } finally {
       setIsSubmitting(false);
     }
