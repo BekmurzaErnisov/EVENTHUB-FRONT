@@ -10,78 +10,45 @@ import {
   Ticket,
 } from "lucide-react";
 import styles from "./DetailPage.module.css";
-import { authService } from "../services/auth.service";
+import { eventService } from "../services/event.service";
+import { useAuth } from "../context/useAuth";
 import { formatDate } from "../utils/formatDate";
-import { API_URL } from "../config/api";
-
-interface EventDetails {
-  id: string;
-  title: string;
-  description: string;
-  date: string;
-  location: string;
-  price: number;
-  capacity: number;
-  registeredCount?: number;
-  availableSeats?: number;
-  imageUrl?: string;
-  category?: { name: string } | null;
-  organizer?: { name: string } | null;
-  isJoined?: boolean;
-}
+import { getImageUrl } from "../utils/getImageUrl";
+import type { EventItem } from "../types/event";
 
 function DetailPage() {
   const { id } = useParams();
-  const [event, setEvent] = useState<EventDetails | null>(null);
-  const [isRegistered, setIsRegistered] = useState(false);
+  const { isAuthenticated } = useAuth();
+  const [event, setEvent] = useState<EventItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const loadEvent = async () => {
+  // Записан ли пользователь — бэкенд присылает это в поле isJoined,
+  // поэтому отдельное состояние не нужно
+  const isRegistered = Boolean(event?.isJoined);
+
+  // Перезагружаем мероприятие после записи/отмены, чтобы обновилось число свободных мест
+  const reloadEvent = async () => {
     if (!id) return;
-    try {
-      const token = authService.getToken();
-      const headers: Record<string, string> = {};
-
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-      }
-
-      const response = await fetch(`${API_URL}/events/${id}`, { headers });
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok)
-        throw new Error(data.message || "Мероприятие не найдено");
-
-      setEvent(data);
-      if (data.isJoined !== undefined) {
-        setIsRegistered(data.isJoined);
-      }
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Ошибка загрузки",
-      );
-    } finally {
-      setLoading(false);
-    }
+    setEvent(await eventService.getEventById(id));
   };
 
   useEffect(() => {
-    if (!id) {
-      setError("Мероприятие не найдено");
-      setLoading(false);
-      return;
-    }
-    loadEvent();
+    if (!id) return;
+    // setState вызываем в .then/.catch — когда ответ пришёл, а не сразу в теле эффекта
+    eventService
+      .getEventById(id)
+      .then(setEvent)
+      .catch((requestError) =>
+        setError(requestError instanceof Error ? requestError.message : "Ошибка загрузки"),
+      )
+      .finally(() => setLoading(false));
   }, [id]);
 
   const handleRegister = async () => {
     if (!id) return;
-    const token = authService.getToken();
-    if (!token) {
+    if (!isAuthenticated) {
       setError("Нужно войти в аккаунт, чтобы записаться на мероприятие");
       return;
     }
@@ -89,24 +56,10 @@ function DetailPage() {
     try {
       setError("");
       setActionLoading(true);
-      const response = await fetch(`${API_URL}/events/${id}/register`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-      });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok)
-        throw new Error(data.message || "Не удалось записаться на мероприятие");
-
-      setIsRegistered(true);
-      await loadEvent();
+      await eventService.register(id);
+      await reloadEvent();
     } catch (requestError) {
-      setError(
-        requestError instanceof Error ? requestError.message : "Ошибка записи",
-      );
+      setError(requestError instanceof Error ? requestError.message : "Ошибка записи");
     } finally {
       setActionLoading(false);
     }
@@ -114,39 +67,14 @@ function DetailPage() {
 
   const handleUnregister = async () => {
     if (!id) return;
-    const token = authService.getToken();
-    if (!token) return;
 
     try {
       setError("");
       setActionLoading(true);
-
-      const response = await fetch(`${API_URL}/events/${id}/register`, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-
-      if (response.status === 401) {
-        authService.removeToken();
-        throw new Error("Пожалуйста, войдите в аккаунт повторно");
-      }
-
-      if (!response.ok) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.message || "Не удалось отменить запись");
-      }
-
-      setIsRegistered(false);
-      // Перезагружаем данные мероприятия, чтобы вернуть свободные места
-      await loadEvent();
+      await eventService.unregister(id);
+      await reloadEvent();
     } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "Ошибка отмены записи",
-      );
+      setError(requestError instanceof Error ? requestError.message : "Ошибка отмены записи");
     } finally {
       setActionLoading(false);
     }
@@ -156,29 +84,31 @@ function DetailPage() {
   if (error && !event) return <div>{error}</div>;
   if (!event) return <div>Мероприятие не найдено</div>;
 
+  const imageSrc = getImageUrl(event.imageUrl);
+
   // Вычисление оставшихся мест
   const getSeatsDisplay = () => {
     if (event.availableSeats !== undefined && event.availableSeats !== null) {
       if (event.availableSeats <= 0) return "Мест нет";
       return `Осталось мест: ${event.availableSeats}`;
     }
-    if (event.capacity && event.registeredCount !== undefined) {
+    if (event.capacity && event.registeredCount != null) {
       const remainingSeats = Math.max(0, event.capacity - event.registeredCount);
       return remainingSeats > 0 ? `Осталось мест: ${remainingSeats}` : "Мест нет";
     }
     return `Мест всего: ${event.capacity}`;
   };
 
+  // Считаем один раз, а не вызываем функцию три раза в разметке
+  const seatsText = getSeatsDisplay();
+  const isSoldOut = seatsText === "Мест нет";
+
   return (
     <div className={styles.eventPage}>
       <div className={styles.mainContent}>
-        {event.imageUrl ? (
+        {imageSrc ? (
           <img
-            src={
-              event.imageUrl.startsWith("http")
-                ? event.imageUrl
-                : `${API_URL}${event.imageUrl}`
-            }
+            src={imageSrc}
             alt={event.title}
             className={styles.bannerImage}
           />
@@ -226,7 +156,7 @@ function DetailPage() {
         </div>
         <div>
           <UsersRound className={styles.detailIcon} size={20} />
-          <span>{getSeatsDisplay()}</span>
+          <span>{seatsText}</span>
         </div>
         <div>
           <UserRound className={styles.detailIcon} size={20} />
@@ -244,10 +174,10 @@ function DetailPage() {
         ) : (
           <button
             onClick={handleRegister}
-            disabled={actionLoading || getSeatsDisplay() === "Мест нет"}
+            disabled={actionLoading || isSoldOut}
             className={styles.joinButton}
           >
-            {actionLoading ? "Запись..." : getSeatsDisplay() === "Мест нет" ? "Мест нет" : "Записаться"}
+            {actionLoading ? "Запись..." : isSoldOut ? "Мест нет" : "Записаться"}
           </button>
         )}
 

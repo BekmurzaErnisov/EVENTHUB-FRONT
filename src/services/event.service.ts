@@ -1,193 +1,100 @@
-import { authService } from "./auth.service";
-import { fetchWithAuth } from "./apiClient";
-import { API_URL } from "../config/api";
+import { apiRequest, fetchWithAuth, readErrorMessage } from "./apiClient";
+import type { Category, EventItem, EventPayload, EventsQuery } from "../types/event";
 
+// Все запросы, связанные с мероприятиями.
+// Страницы не вызывают fetch сами — только методы этого сервиса.
+// Токен, обновление токена и разбор ошибок делает apiClient,
+// поэтому здесь каждый метод занимает несколько строк.
 export const eventService = {
-  async createEvent(data: FormData | Record<string, any>) {
-    const token = authService.getToken();
-
-    if (!token) {
-      throw new Error("Пожалуйста, войдите в аккаунт");
-    }
-
-    const isFormData = data instanceof FormData;
-
-    const headers: Record<string, string> = {
-      Authorization: `Bearer ${token}`,
-    };
-
-    if (!isFormData) {
-      headers["Content-Type"] = "application/json";
-    }
-
-    const response = await fetch(`${API_URL}/events`, {
-      method: "POST",
-      headers,
-      body: isFormData ? data : JSON.stringify(data),
+  async getEvents(query: EventsQuery): Promise<{ events: EventItem[]; hasMore: boolean }> {
+    const params = new URLSearchParams({
+      page: String(query.page),
+      limit: String(query.limit),
+      sort: query.sort,
     });
+    if (query.search) params.set("search", query.search);
+    if (query.categoryId) params.set("categoryId", query.categoryId);
 
-    if (response.status === 401) {
-      authService.removeToken();
-      throw new Error("Неавторизован. Пожалуйста, войдите в аккаунт повторно.");
-    }
-
+    // Здесь нужен сам Response: признак "есть ещё" бэкенд отдаёт в заголовке X-Has-More
+    const response = await fetchWithAuth(`/events?${params.toString()}`);
     if (!response.ok) {
-      const errorData = await response.json().catch(() => null);
-      throw new Error(errorData?.message || "Ошибка при создании мероприятия");
+      throw new Error(await readErrorMessage(response, "Не удалось загрузить мероприятия"));
     }
+    const events = await response.json();
+    return {
+      events: Array.isArray(events) ? events : [],
+      hasMore: response.headers.get("X-Has-More") === "true",
+    };
+  },
 
-    return response.json();
+  getCategories(): Promise<Category[]> {
+    return apiRequest<Category[]>("/categories", {}, "Не удалось загрузить категории");
+  },
+
+  getEventById(id: string): Promise<EventItem> {
+    return apiRequest<EventItem>(`/events/${id}`, {}, "Не удалось загрузить мероприятие");
   },
 
   async uploadImage(file: File): Promise<string> {
-    const token = authService.getToken();
-
-    if (!token) {
-      throw new Error("Пожалуйста, войдите в аккаунт");
-    }
-
     const formData = new FormData();
     formData.append("file", file);
 
-    const response = await fetch(`${API_URL}/events/upload`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      body: formData,
-    });
-
-    if (response.status === 401) {
-      authService.removeToken();
-      throw new Error("Неавторизован. Пожалуйста, войдите в аккаунт повторно.");
+    const data = await apiRequest<{ imageUrl?: string }>(
+      "/events/upload",
+      { method: "POST", body: formData },
+      "Не удалось загрузить изображение",
+    );
+    if (!data?.imageUrl) {
+      throw new Error("Сервер не вернул адрес изображения");
     }
-
-    if (!response.ok) {
-      throw new Error("Ошибка при загрузке изображения");
-    }
-
-    const data = await response.json();
-    return data.url || data.path || data.imageUrl || data;
+    return data.imageUrl;
   },
 
-  async getMyEvents() {
-    const token = authService.getToken();
-
-    if (!token) {
-      throw new Error("Пожалуйста, войдите в аккаунт");
-    }
-
-    const response = await fetchWithAuth(`/events/my`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (response.status === 401) {
-      authService.removeToken();
-      throw new Error("Пожалуйста, войдите в аккаунт заново");
-    }
-
-    if (!response.ok) {
-      throw new Error("Ошибка загрузки данных");
-    }
-    return response.json();
+  createEvent(payload: EventPayload): Promise<EventItem> {
+    return apiRequest<EventItem>(
+      "/events",
+      { method: "POST", body: JSON.stringify(payload) },
+      "Ошибка при создании мероприятия",
+    );
   },
 
-  async getEventById(id: string) {
-    const response = await fetch(`${API_URL}/events/${id}`);
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => null);
-      throw new Error(errorData?.message || "Не удалось загрузить мероприятие");
-    }
-
-    return response.json();
+  updateEvent(id: string, payload: Partial<EventPayload>): Promise<EventItem> {
+    return apiRequest<EventItem>(
+      `/events/${id}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+      "Ошибка при обновлении мероприятия",
+    );
   },
 
-  async updateEvent(id: string, data: Record<string, any>) {
-    const token = authService.getToken();
-
-    if (!token) {
-      throw new Error("Пожалуйста, войдите в аккаунт");
-    }
-
-    const response = await fetch(`${API_URL}/events/${id}`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${token}`,
-      },
-      body: JSON.stringify(data),
-    });
-
-    if (response.status === 401) {
-      authService.removeToken();
-      throw new Error("Неавторизован. Пожалуйста, войдите в аккаунт повторно.");
-    }
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => null);
-      throw new Error(errorData?.message || "Ошибка при обновлении мероприятия");
-    }
-
-    return response.json();
+  deleteEvent(id: string): Promise<void> {
+    return apiRequest<void>(`/events/${id}`, { method: "DELETE" }, "Ошибка при удалении");
   },
 
-  async deleteEvent(id: string) {
-    const token = authService.getToken();
-
-    if (!token) {
-      throw new Error("Пожалуйста, войдите в аккаунт");
-    }
-
-    const response = await fetch(`${API_URL}/events/${id}`, {
-      method: "DELETE",
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (response.status === 401) {
-      authService.removeToken();
-      throw new Error("Пожалуйста, войдите в аккаунт заново");
-    }
-
-    if (!response.ok) {
-      const errorData = await response.json().catch(() => null);
-      throw new Error(errorData?.message || "Ошибка при удалении");
-    }
-
-    if (response.status === 204) {
-      return true;
-    }
-
-    const text = await response.text();
-    return text ? JSON.parse(text) : true;
+  getMyEvents(): Promise<EventItem[]> {
+    return apiRequest<EventItem[]>("/events/my", {}, "Ошибка загрузки ваших мероприятий");
   },
 
-  async getMyRegistrations() {
-    const token = authService.getToken();
+  getMyRegistrations(): Promise<EventItem[]> {
+    return apiRequest<EventItem[]>(
+      "/events/my/registrations",
+      {},
+      "Ошибка загрузки ваших регистраций",
+    );
+  },
 
-    if (!token) {
-      throw new Error("Пожалуйста, войдите в аккаунт");
-    }
+  register(id: string): Promise<void> {
+    return apiRequest<void>(
+      `/events/${id}/register`,
+      { method: "POST" },
+      "Не удалось записаться на мероприятие",
+    );
+  },
 
-    const response = await fetch(`${API_URL}/events/my/registrations`, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-    });
-
-    if (response.status === 401) {
-      authService.removeToken();
-      throw new Error("Пожалуйста, войдите в аккаунт");
-    }
-
-    if (!response.ok) {
-      throw new Error("Ошибка загрузки ваших регистраций");
-    }
-
-    return response.json();
+  unregister(id: string): Promise<void> {
+    return apiRequest<void>(
+      `/events/${id}/register`,
+      { method: "DELETE" },
+      "Не удалось отменить запись",
+    );
   },
 };

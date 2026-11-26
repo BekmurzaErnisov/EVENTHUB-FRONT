@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import styles from './LoginPage.module.css';
 import { authService } from '../services/auth.service';
-import { useAuth } from '../AuthContext';
+import { useAuth } from '../context/useAuth';
 
 export const Login: React.FC = () => {
   const navigate = useNavigate();
@@ -27,19 +27,15 @@ export const Login: React.FC = () => {
     try {
       setLoading(true);
       const data = await authService.login({ email, password });
-      const token = data.access_token;
-      const refreshToken = data.refresh_token || data.refreshToken;
-      const fallbackName = email.split('@')[0];
-      const userData = data.user || { email, name: fallbackName };
 
-      if (token) {
-        login(token, refreshToken, userData as any);
+      if (data.access_token && data.user) {
+        login(data.access_token, data.refresh_token, data.user);
         navigate(from, { replace: true });
       } else {
-        setError('Токен не получен');
+        setError('Сервер не вернул токен');
       }
-    } catch (err: any) {
-      setError(err.message || 'Произошла ошибка при входе');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Произошла ошибка при входе');
     } finally {
       setLoading(false);
     }

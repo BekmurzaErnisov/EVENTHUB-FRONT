@@ -12,7 +12,7 @@
   margin: 0;
   font-size: 64px;
   font-weight: 700;
-  color: #2563eb;
+  color: var(--color-primary);
 }
 
 .title {
@@ -26,6 +26,6 @@
 }
 
 .link {
-  color: #2563eb;
+  color: var(--color-primary);
   font-weight: 600;
 }

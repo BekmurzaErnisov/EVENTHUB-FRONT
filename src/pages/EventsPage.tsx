@@ -2,33 +2,15 @@ import styles from './EventsPage.module.css';
 import { CalendarDays, MapPin, Search, CircleDollarSign, UserCheck } from 'lucide-react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { API_URL } from '../config/api';
+import { eventService } from '../services/event.service';
+import { getImageUrl } from '../utils/getImageUrl';
+import type { Category, EventItem, EventsQuery } from '../types/event';
 
-interface EventItem {
-  id: string;
-  title: string;
-  description: string;
-  date: string;
-  location: string;
-  createdAt: string;
-  imageUrl?: string | null;
-  image?: string | null;
-  price?: number | null;
-  capacity?: number | null;
-  registeredCount?: number | null;
-  availableSeats?: number | null;
-  category?: { name: string } | null;
-}
-
-interface Category {
-  id: number;
-  name: string;
-}
+const PAGE_SIZE = 12;
 
 function EventsPage() {
   const [events, setEvents] = useState<EventItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
-  const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [sort, setSort] = useState('nearest');
   const [loading, setLoading] = useState(true);
@@ -36,30 +18,37 @@ function EventsPage() {
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [error, setError] = useState('');
-  
-  const locationHook = useLocation();
-  const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
 
-  useEffect(() => {
-    setSearch(searchParams.get('search') || '');
-  }, [searchParams]);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // Строка поиска живёт только в URL (?search=...). Раньше она хранилась ещё и в useState
+  // и синхронизировалась эффектом — два источника правды для одного значения.
+  // Теперь поиск из шапки сайта и поле на этой странице всегда совпадают.
+  const search = searchParams.get('search') || '';
+  const setSearch = (value: string) => {
+    setSearchParams(value ? { search: value } : {}, { replace: true });
+  };
+
+  // Параметры запроса собираются в одном месте — раньше этот код был скопирован дважды
+  const buildQuery = (pageNumber: number): EventsQuery => ({
+    page: pageNumber,
+    limit: PAGE_SIZE,
+    sort,
+    search: search.trim() || undefined,
+    categoryId: selectedCategory !== 'all' ? selectedCategory : undefined,
+  });
 
   useEffect(() => {
     const loadEvents = async () => {
       try {
         setLoading(true);
         setError('');
-        const params = new URLSearchParams({ page: '1', limit: '12', sort });
-        if (search.trim()) params.set('search', search.trim());
-        if (selectedCategory !== 'all') params.set('categoryId', selectedCategory);
-        const query = params.toString() ? `?${params.toString()}` : '';
-        const response = await fetch(`${API_URL}/events${query}`);
-        if (!response.ok) throw new Error('Не удалось загрузить мероприятия');
-        const nextEvents = await response.json();
-        setEvents(Array.isArray(nextEvents) ? nextEvents : []);
+        const result = await eventService.getEvents(buildQuery(1));
+        setEvents(result.events);
+        setHasMore(result.hasMore);
         setPage(1);
-        setHasMore(response.headers.get('X-Has-More') === 'true');
       } catch (requestError) {
         setError(requestError instanceof Error ? requestError.message : 'Ошибка загрузки');
       } finally {
@@ -67,30 +56,23 @@ function EventsPage() {
       }
     };
 
+    // Debounce: пока пользователь печатает, ждём 300 мс и не шлём запрос на каждую букву
     const timer = window.setTimeout(loadEvents, search ? 300 : 0);
     return () => window.clearTimeout(timer);
-  }, [search, selectedCategory, sort, locationHook]);
+    // buildQuery зависит ровно от search/selectedCategory/sort;
+    // location.key — чтобы повторный клик по «Афише» обновлял список
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, selectedCategory, sort, location.key]);
 
   const loadMore = async () => {
     if (loadingMore || !hasMore) return;
 
     try {
       setLoadingMore(true);
-      const params = new URLSearchParams({
-        page: String(page + 1),
-        limit: '12',
-        sort,
-      });
-      if (search.trim()) params.set('search', search.trim());
-      if (selectedCategory !== 'all') params.set('categoryId', selectedCategory);
-
-      const response = await fetch(`${API_URL}/events?${params.toString()}`);
-      if (!response.ok) throw new Error('Не удалось загрузить мероприятия');
-
-      const nextEvents = await response.json();
-      setEvents((currentEvents) => [...currentEvents, ...(Array.isArray(nextEvents) ? nextEvents : [])]);
+      const result = await eventService.getEvents(buildQuery(page + 1));
+      setEvents((currentEvents) => [...currentEvents, ...result.events]);
+      setHasMore(result.hasMore);
       setPage((currentPage) => currentPage + 1);
-      setHasMore(response.headers.get('X-Has-More') === 'true');
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : 'Ошибка загрузки');
     } finally {
@@ -99,16 +81,13 @@ function EventsPage() {
   };
 
   useEffect(() => {
-    fetch(`${API_URL}/categories`)
-      .then((response) => response.json())
+    eventService
+      .getCategories()
       .then(setCategories)
       .catch(() => setCategories([]));
   }, []);
 
-  const visibleEvents = events;
-
   const showAll = () => {
-    setSearch('');
     setSelectedCategory('all');
     setSort('nearest');
     navigate('/events');
@@ -117,14 +96,6 @@ function EventsPage() {
   const emptyMessage = search.trim() || selectedCategory !== 'all'
     ? 'По вашему запросу ничего не найдено.'
     : 'Мероприятий пока нет.';
-
-  const getImageUrl = (url?: string | null) => {
-    if (!url) return null;
-    if (url.startsWith('http://') || url.startsWith('https://')) {
-      return url;
-    }
-    return `${API_URL}${url.startsWith('/') ? '' : '/'}${url}`;
-  };
 
   const formatPrice = (price?: number | string | null) => {
     const numericPrice = Number(price);
@@ -194,13 +165,13 @@ function EventsPage() {
 
       {loading && <p className={styles.status}>Загрузка мероприятий...</p>}
       {!loading && error && <p className={styles.status}>{error}</p>}
-      {!loading && !error && visibleEvents.length === 0 && (
+      {!loading && !error && events.length === 0 && (
         <p className={styles.status}>{emptyMessage}</p>
       )}
-      {!loading && !error && visibleEvents.length > 0 && (
+      {!loading && !error && events.length > 0 && (
         <section className={styles.eventsGrid} aria-label="Список мероприятий">
-          {visibleEvents.map((event) => {
-            const imageSrc = getImageUrl(event.imageUrl || event.image);
+          {events.map((event) => {
+            const imageSrc = getImageUrl(event.imageUrl);
 
             return (
               <article className={styles.eventCard} key={event.id}>
@@ -249,7 +220,7 @@ function EventsPage() {
         </section>
       )}
 
-      {!loading && !error && visibleEvents.length > 0 && hasMore && (
+      {!loading && !error && events.length > 0 && hasMore && (
         <button type="button" className={styles.loadMoreButton} onClick={loadMore} disabled={loadingMore}>
           {loadingMore ? 'Загрузка...' : 'Загрузить ещё'}
         </button>

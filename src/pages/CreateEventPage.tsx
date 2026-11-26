@@ -1,13 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import styles from "./CreateEventPage.module.css";
-import { authService } from "../services/auth.service";
-import { API_URL } from "../config/api";
-
-interface Category {
-  id: number;
-  name: string;
-}
+import { eventService } from "../services/event.service";
+import type { Category } from "../types/event";
 
 export const CreateEventPage: React.FC = () => {
   const navigate = useNavigate();
@@ -29,9 +24,9 @@ export const CreateEventPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    fetch(`${API_URL}/categories`)
-      .then((response) => response.json())
-      .then((data: Category[]) => {
+    eventService
+      .getCategories()
+      .then((data) => {
         setCategories(data);
         if (data && data.length > 0) {
           setCategory(Number(data[0].id));
@@ -51,12 +46,6 @@ export const CreateEventPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
-
-    const token = authService.getToken();
-    if (!token) {
-      setError("Чтобы создать мероприятие, войдите в аккаунт");
-      return;
-    }
 
     if (!title || !description || !date || !time || !location || !category) {
       setError("Заполните все обязательные поля (включая категорию)");
@@ -89,57 +78,21 @@ export const CreateEventPage: React.FC = () => {
 
     try {
       setLoading(true);
-      const formData = new FormData();
-      formData.append("file", imageFile);
+      // Сначала загружаем картинку, получаем её путь, потом создаём мероприятие
+      const imageUrl = await eventService.uploadImage(imageFile);
 
-      const uploadRes = await fetch(`${API_URL}/events/upload`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        body: formData,
+      const createdEvent = await eventService.createEvent({
+        title,
+        description,
+        date: eventDate.toISOString(),
+        location,
+        categoryId: Number(category),
+        price: numericPrice,
+        capacity: numericSeats,
+        imageUrl,
       });
 
-      if (!uploadRes.ok) {
-        throw new Error("Не удалось загрузить изображение на сервер");
-      }
-
-      const uploadData = await uploadRes.json();
-      const uploadedImageUrl = uploadData.imageUrl || uploadData.url || uploadData.path;
-      if (!uploadedImageUrl || typeof uploadedImageUrl !== "string") {
-        throw new Error("Сервер не вернул адрес изображения");
-      }
-
-      const response = await fetch(`${API_URL}/events`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          title,
-          description,
-          date: eventDate.toISOString(),
-          location,
-          categoryId: Number(category),
-          price: numericPrice,
-          capacity: numericSeats,
-          imageUrl: uploadedImageUrl,
-        }),
-      });
-
-      const data = await response.json();
-
-      if (response.status === 401) {
-        throw new Error("Токен авторизации недействителен или истек. Войдите снова.");
-      }
-
-      if (!response.ok) {
-        const message = data.message || "Не удалось создать мероприятие";
-        throw new Error(Array.isArray(message) ? message.join(", ") : message);
-      }
-
-      navigate(`/events/${data.id}`);
+      navigate(`/events/${createdEvent.id}`);
     } catch (requestError) {
       setError(
         requestError instanceof Error

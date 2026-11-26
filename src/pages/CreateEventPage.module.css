@@ -17,7 +17,7 @@
 
 .subtitle {
   font-size: 15px;
-  color: #64748b;
+  color: var(--color-text-muted);
 }
 
 .form {
@@ -53,7 +53,7 @@
 }
 
 .label span {
-  color: #ef4444;
+  color: var(--color-danger);
 }
 
 .input,
@@ -64,7 +64,7 @@
   border: 1px solid #e2e8f0;
   border-radius: 8px;
   font-size: 14px;
-  background-color: #ffffff;
+  background-color: var(--color-white);
   outline: none;
   box-sizing: border-box;
 }
@@ -144,7 +144,7 @@
 
 .uploadSub {
   font-size: 13px;
-  color: #64748b;
+  color: var(--color-text-muted);
   margin-bottom: 8px;
 }
 
@@ -223,15 +223,15 @@
 .cancelButton {
   background: none;
   border: none;
-  color: #2563eb;
+  color: var(--color-primary);
   font-size: 15px;
   font-weight: 500;
   cursor: pointer;
 }
 
 .submitButton {
-  background-color: #2563eb;
-  color: #ffffff;
+  background-color: var(--color-primary);
+  color: var(--color-white);
   border: none;
   border-radius: 8px;
   padding: 12px 24px;
@@ -247,7 +247,7 @@
 
 .error {
   margin: 0;
-  color: #dc2626;
+  color: var(--color-danger-dark);
   font-size: 14px;
 }
 

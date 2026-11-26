@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { authService } from "../services/auth.service";
-import { useAuth } from "../AuthContext";
+import { useAuth } from '../context/useAuth';
 
 import styles from "./RegisterPage.module.css";
 
@@ -29,23 +29,15 @@ export const RegisterPage = () => {
       setLoading(true);
       const data = await authService.register({ name, email, password });
 
-      const token = data.access_token || data.accessToken;
-      const refreshToken = data.refresh_token || data.refreshToken;
-
-      const userData = data.user || {
-        id: "",
-        name: name || email.split("@")[0],
-        email: email,
-      };
-
-      if (token) {
-        login(token, refreshToken, userData as any);
+      // Если бэкенд сразу выдал токен — входим, иначе отправляем на страницу входа
+      if (data.access_token && data.user) {
+        login(data.access_token, data.refresh_token, data.user);
         navigate("/");
       } else {
         navigate("/login");
       }
-    } catch (err: any) {
-      setError(err.message || "Ошибка при регистрации");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Ошибка при регистрации");
     } finally {
       setLoading(false);
     }

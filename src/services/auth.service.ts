@@ -1,5 +1,5 @@
-import { fetchWithAuth } from "./apiClient";
-import { API_URL } from "../config/api";
+import { apiRequest } from "./apiClient";
+import type { User } from "../context/authContext";
 
 export interface LoginDto {
   email: string;
@@ -14,148 +14,69 @@ export interface RegisterDto {
 
 export interface AuthResponse {
   access_token?: string;
-  accessToken?: string;
   refresh_token?: string;
-  refreshToken?: string;
-  message?: string | string[];
-  user?: {
-    id: string;
-    email: string;
-    name: string;
-  };
+  user?: User;
 }
 
-const TOKEN_KEY = "userToken";
+// Запросы авторизации и профиля.
+// Сохранением токенов занимается только AuthContext (функция login),
+// поэтому здесь методы просто отправляют запрос и возвращают ответ.
 export const authService = {
-  async updateProfile(data: { name: string; email: string }) {
-    const response = await fetchWithAuth(`/users/me`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(data),
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json();
-      throw new Error(errorData.message || "Ошибка обновления профиля");
-    }
-    return response.json();
+  login(credentials: LoginDto): Promise<AuthResponse> {
+    return apiRequest<AuthResponse>(
+      "/auth/login",
+      { method: "POST", body: JSON.stringify(credentials) },
+      "Неверный email или пароль",
+    );
   },
 
-  async changePassword(dto: { oldPassword?: string; newPassword?: string }) {
-    const response = await fetchWithAuth(`/users/me/password`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        oldPassword: dto.oldPassword,
-        newPassword: dto.newPassword,
-      }),
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json();
-      throw new Error(errorData.message || "Ошибка смены пароля");
-    }
-    return await response.json();
+  register(credentials: RegisterDto): Promise<AuthResponse> {
+    return apiRequest<AuthResponse>(
+      "/users/register",
+      { method: "POST", body: JSON.stringify(credentials) },
+      "Не удалось зарегистрироваться",
+    );
   },
 
-  async register(credentials: RegisterDto): Promise<AuthResponse> {
-    const response = await fetch(`${API_URL}/users/register`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(credentials),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      const errorMessage = data.message || "Не удалось зарегистрироваться";
-      throw new Error(
-        Array.isArray(errorMessage) ? errorMessage.join(", ") : errorMessage,
-      );
-    }
-
-    return data;
+  logout(): Promise<void> {
+    return apiRequest<void>("/auth/logout", { method: "POST" }, "Ошибка выхода");
   },
 
-  async login(credentials: LoginDto): Promise<AuthResponse> {
-    const response = await fetch(`${API_URL}/auth/login`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(credentials),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      const errorMessage = data.message || "Неверный email или пароль";
-      throw new Error(
-        Array.isArray(errorMessage) ? errorMessage.join(", ") : errorMessage,
-      );
-    }
-
-    const token = data.access_token || data.accessToken;
-    const refreshToken = data.refresh_token || data.refreshToken;
-    if (token) {
-      this.setToken(token, refreshToken);
-    } else {
-      throw new Error("Токен не был получен от сервера");
-    }
-
-    return data;
+  getProfile(): Promise<User> {
+    return apiRequest<User>("/users/me", {}, "Профиль недоступен");
   },
 
-  setToken(token: string, refreshToken?: string): void {
-    localStorage.setItem(TOKEN_KEY, token);
-    if (refreshToken) {
-      localStorage.setItem("refreshToken", refreshToken);
-    }
+  updateProfile(data: { name: string; email: string }): Promise<User> {
+    return apiRequest<User>(
+      "/users/me",
+      { method: "PATCH", body: JSON.stringify(data) },
+      "Ошибка обновления профиля",
+    );
   },
 
-  getToken(): string | null {
-    return localStorage.getItem(TOKEN_KEY);
+  changePassword(dto: { oldPassword: string; newPassword: string }): Promise<void> {
+    return apiRequest<void>(
+      "/users/me/password",
+      { method: "PATCH", body: JSON.stringify(dto) },
+      "Ошибка смены пароля",
+    );
   },
 
-  removeToken(): void {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem("refreshToken");
+  uploadAvatar(file: File): Promise<User> {
+    const formData = new FormData();
+    formData.append("file", file);
+    return apiRequest<User>(
+      "/users/avatar",
+      { method: "POST", body: formData },
+      "Ошибка загрузки аватара",
+    );
   },
 
-  isAuthenticated(): boolean {
-    return !!this.getToken();
+  deleteAvatar(): Promise<void> {
+    return apiRequest<void>("/users/avatar", { method: "DELETE" }, "Ошибка при удалении аватара");
   },
 
-  getAuthHeader(): Record<string, string> {
-    const token = this.getToken();
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  },
-
-  async deleteAvatar() {
-    const response = await fetchWithAuth(`/users/avatar`, {
-      method: "DELETE",
-    });
-    if (!response.ok) throw new Error("Ошибка при удалении аватара");
-    return response.json();
-  },
-
-  async deleteAccount(): Promise<void> {
-    const response = await fetchWithAuth(`/users/me`, {
-      method: "DELETE",
-      headers: {
-        "Content-Type": "application/json",
-      },
-    });
-
-    if (!response.ok) {
-      const errorData = await response.json();
-      throw new Error(errorData.message || "Не удалось удалить аккаунт");
-    }
+  deleteAccount(): Promise<void> {
+    return apiRequest<void>("/users/me", { method: "DELETE" }, "Не удалось удалить аккаунт");
   },
 };
